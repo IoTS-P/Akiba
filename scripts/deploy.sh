@@ -93,11 +93,13 @@ echo "==> restarting $container"
 docker restart "$container" >/dev/null
 
 echo "==> waiting for the web interface"
-for _ in $(seq 1 30); do
+# Ghidra's first start in a container initializes its language catalogue and can take
+# well over a minute; the wait is long enough for that rather than for the happy path.
+for _ in $(seq 1 75); do
   code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1/ || true)"
   [ "$code" = "200" ] && { echo "    web=200"; exit 0; }
   sleep 2
 done
 
-echo "the web interface did not come back within 60s" >&2
+echo "the web interface did not come back within 150s" >&2
 exit 1
