@@ -48,6 +48,12 @@ docker cp "$module_jar" "$container:/home/akiba/akiba_framework/modules/$(basena
 
 echo "==> installing $(basename "$daemon_jar")"
 docker cp "$daemon_jar" "$container:/home/akiba/akiba_db_daemon/lib/$(basename "$daemon_jar")"
+# The launcher names the jar it starts. A launcher generated before the build learned to
+# use `lib/*` keeps pointing at whatever version was current then, so replacing the jar
+# leaves it naming a file that is gone — the daemon then dies with ClassNotFoundException.
+docker exec -u root "$container" sh -c \
+  "sed -i 's#^CLASSPATH=.*#CLASSPATH=\"\$APP_HOME/lib/*\"#' /home/akiba/akiba_db_daemon/bin/akiba_db_daemon" || {
+    echo "could not rewrite the daemon launcher's classpath" >&2; exit 1; }
 docker exec "$container" sh -c "ls /home/akiba/akiba_db_daemon/lib/akiba_db_daemon-*.jar" \
   | { grep -v "$(basename "$daemon_jar")" || true; } \
   | while read -r stale; do

@@ -210,11 +210,20 @@ do_apply() {
         dd=$(basename "$daemon_zip" .zip)
         log "  Updating daemon: $dd"
         rm -rf "/home/akiba/$dd"
-        unzip -q -o "$daemon_zip" -d /home/akiba
-        rm -rf akiba_db_daemon_old
-        [ -d akiba_db_daemon ] && mv akiba_db_daemon akiba_db_daemon_old
-        mv "/home/akiba/$dd" akiba_db_daemon
-        rm -rf akiba_db_daemon_old
+        if ! unzip -q -o "$daemon_zip" -d /home/akiba; then
+            log "  could not unpack $dd; the installed daemon is untouched"
+            rm -rf "/home/akiba/$dd"
+        elif [ ! -x "/home/akiba/$dd/bin/akiba_db_daemon" ] || [ ! -d "/home/akiba/$dd/resources" ]; then
+            # A zip holding only lib/ would leave the daemon without a launcher or its
+            # SQL: it has to be a complete install, or it does not replace one.
+            log "  $dd is not a complete install (no bin/, no resources/); keeping the installed daemon"
+            rm -rf "/home/akiba/$dd"
+        else
+            rm -rf akiba_db_daemon_old
+            [ -d akiba_db_daemon ] && mv akiba_db_daemon akiba_db_daemon_old
+            mv "/home/akiba/$dd" akiba_db_daemon
+            rm -rf akiba_db_daemon_old
+        fi
     fi
 
     # --- Framework (preserve ghidra_projects/) ---
@@ -223,19 +232,39 @@ do_apply() {
         fd=$(basename "$fw_zip" .zip)
         log "  Updating framework: $fd"
         rm -rf "/home/akiba/$fd"
-        unzip -q -o "$fw_zip" -d /home/akiba
-        rm -rf akiba_framework_old ghidra_projects_rescue
-        if [ -d akiba_framework ]; then
-            if [ -d akiba_framework/ghidra_projects ]; then
-                mv akiba_framework/ghidra_projects ghidra_projects_rescue
+        if ! unzip -q -o "$fw_zip" -d /home/akiba; then
+            log "  could not unpack $fd; the installed framework is untouched"
+            rm -rf "/home/akiba/$fd"
+        elif [ ! -x "/home/akiba/$fd/bin/akiba" ]; then
+            log "  $fd has no launcher; keeping the installed framework"
+            rm -rf "/home/akiba/$fd"
+        else
+            rm -rf akiba_framework_old ghidra_projects_rescue
+            if [ -d akiba_framework ]; then
+                if [ -d akiba_framework/ghidra_projects ]; then
+                    mv akiba_framework/ghidra_projects ghidra_projects_rescue
+                fi
+                if [ -d akiba_framework/modules ]; then
+                    mv akiba_framework/modules modules_rescue
+                fi
+                mv akiba_framework akiba_framework_old
             fi
-            mv akiba_framework akiba_framework_old
+            mv "/home/akiba/$fd" akiba_framework
+            if [ -d ghidra_projects_rescue ]; then
+                mv ghidra_projects_rescue akiba_framework/ghidra_projects
+            fi
+            if [ -d modules_rescue ]; then
+                mv modules_rescue akiba_framework/modules
+            fi
+            # A release carries the built web interface beside the launcher.
+            if [ -d akiba_framework/frontend ]; then
+                rm -rf /home/akiba/akiba_frontend/dist.prev
+                [ -d /home/akiba/akiba_frontend/dist ] &&
+                    mv /home/akiba/akiba_frontend/dist /home/akiba/akiba_frontend/dist.prev
+                mv akiba_framework/frontend /home/akiba/akiba_frontend/dist
+            fi
+            rm -rf akiba_framework_old
         fi
-        mv "/home/akiba/$fd" akiba_framework
-        if [ -d ghidra_projects_rescue ]; then
-            mv ghidra_projects_rescue akiba_framework/ghidra_projects
-        fi
-        rm -rf akiba_framework_old
     fi
 
     # --- Util mod ---
