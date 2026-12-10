@@ -48,6 +48,13 @@ docker cp "$module_jar" "$container:/home/akiba/akiba_framework/modules/$(basena
 
 echo "==> installing $(basename "$daemon_jar")"
 docker cp "$daemon_jar" "$container:/home/akiba/akiba_db_daemon/lib/$(basename "$daemon_jar")"
+# The daemon reads its schemas from resources/ on disk and re-applies them to every instance
+# database at startup. Copying only the jar left the container running the previous release's
+# schemas, so a new table had to be created by hand after every upgrade.
+echo "==> installing schema resources"
+for schema in subprojects/akiba_db_daemon/src/main/resources/*.sql; do
+  docker cp "$schema" "$container:/home/akiba/akiba_db_daemon/resources/$(basename "$schema")"
+done
 # The launcher names the jar it starts. A launcher generated before the build learned to
 # use `lib/*` keeps pointing at whatever version was current then, so replacing the jar
 # leaves it naming a file that is gone — the daemon then dies with ClassNotFoundException.
