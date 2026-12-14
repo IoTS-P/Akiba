@@ -43,6 +43,23 @@ docker exec "$container" sh -c "ls /home/akiba/akiba_framework/lib/akiba_framewo
       docker exec "$container" rm -f "$stale"
     done
 
+# The version marker is what the update checker compares against; a container deployed over
+# from an older image otherwise keeps claiming to be the version it was built as.
+version="$(sed -n 's/^ *version = "\([0-9.]*\)"/\1/p' build.gradle.kts | head -1)"
+if [ -n "$version" ]; then
+  docker exec "$container" sh -c "echo '$version' > /home/akiba/.akiba/current_version"
+fi
+
+# The launcher shipped in an image names the framework jar of that image's build. Replacing
+# the jar then leaves it pointing at a file that was just removed (ClassNotFoundException),
+# so let the classpath be the whole lib directory.
+docker exec "$container" sh -c '
+  f=/home/akiba/akiba_framework/bin/akiba
+  [ -f "$f" ] || exit 0
+  grep -q "^CLASSPATH=\"\$APP_HOME/lib/\*\"$" "$f" && exit 0
+  sed -i "s|^CLASSPATH=.*|CLASSPATH=\"\$APP_HOME/lib/*\"|" "$f"
+'
+
 echo "==> installing $(basename "$module_jar")"
 docker cp "$module_jar" "$container:/home/akiba/akiba_framework/modules/$(basename "$module_jar")"
 
