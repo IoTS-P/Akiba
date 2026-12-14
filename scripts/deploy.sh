@@ -102,6 +102,13 @@ if [ "$skip_frontend" -eq 0 ]; then
     mv /home/akiba/akiba_frontend/dist.new /home/akiba/akiba_frontend/dist'
 fi
 
+# The nginx config lives in the image, but the cache headers matter for what the browser kept
+# from a previous deploy; refreshing it here keeps the running container honest without a rebuild.
+if [ -f dockerfile_needed/nginx.conf ]; then
+  echo "==> installing the nginx config"
+  docker cp dockerfile_needed/nginx.conf "$container:/etc/nginx/sites-available/akiba_frontend"
+fi
+
 echo "==> restarting $container"
 docker restart "$container" >/dev/null
 
