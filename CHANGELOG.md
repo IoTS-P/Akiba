@@ -8,6 +8,81 @@ Entries are written for someone deciding whether to upgrade, so they describe wh
 differently rather than which files were touched. The heading is the release tag, and the
 date is the day that version was published.
 
+## 4.8.0 — 2026-12-17
+
+### Background tools
+
+- Any tool can be called with `background: true`: the call returns at once with a task id and
+  output path, and the work continues independently of the turn.
+- A collapsible Background tasks box above the composer lists running calls; a Completed
+  background tasks box below keeps finished ones with start time, duration, status and
+  on-demand output. Completed rows can be removed one by one or with Clear all.
+- Finished tasks stay listed for 24 hours (at most 100), survive a page reload and can be read
+  while they are still running.
+- The agent rules now tell agents to run expected-long tasks in the background, keep working
+  meanwhile and not busy-wait on a running task.
+- When a background task finishes, a closed conversation gets a wake turn automatically: it
+  reads the completion notice and output file and reports the result without the user sending
+  another message. If the session was busy, the wake waits until the turn ends and only fires
+  if the notice is still unread.
+
+### Plans
+
+- `run_plan` runs a plan script given either as a workspace-relative `.kts` path or as inline
+  code; inline code is saved under `plans/` and the saved path is returned.
+- The `plan-dsl` skill documents the plan language, batch `runAll`, module specs and when to
+  run a plan in the background, with examples for read-only probing and automatic analysis.
+- A plan that fails now exits with a non-zero status and prints the failure instead of
+  reporting success; the plan CLI no longer creates or opens a project of its own.
+- Plan journal values longer than 4,000 characters (and arguments over 1,000) are clipped with
+  a total-length marker, so a `programs()` listing no longer writes megabytes into `run.jsonl`.
+
+### Tool output
+
+- Tool output is stored in the conversation's workspace under `tool-outputs/`; the database
+  keeps the bounded context view the model saw instead of the full raw text.
+- Output over 8,000 characters is shown as the first 2,000 and last 6,000 characters with a
+  pointer to the file; files keep the first 300 KiB and last 700 KiB, and only the most recent
+  50 runs per conversation are kept.
+- Low-value tools (`background_tasks`, skill/module/workspace reads) no longer create output
+  files or use the 50-file quota.
+- Background task output is written live while the task runs and can be previewed as soon as
+  the task starts; the preview shows at most 10 lines or 1,024 bytes.
+
+### Workspace
+
+- A resident agent worker resolves the workspace from the current conversation and project each
+  time instead of caching the first one; later conversations no longer read or write another
+  session's directory.
+- Text files over 4 MB open as a read-only preview of the first and last 1 MB with a Download
+  full file action; downloads go through the authenticated API.
+- Refreshing the workspace reloads expanded folders and their file sizes, and switching
+  conversations or programs clears the previous tree.
+
+### Agent and database
+
+- A resident worker whose daemon session expired while idle signs in again and reconnects its
+  instance before retrying, instead of failing the next message with `Get session failed: null`.
+- Post-turn project-index refresh is skipped while a background task is using the project, the
+  plan runner retries a locked project for up to 60 seconds, and project program lists come from
+  the index instead of opening the project in the server.
+- Mailbox tools are registered in worker turns so background completion notices are
+  acknowledged once instead of repeating as pending on every iteration.
+- `manage_program list` is paginated with `limit`, `offset` and `filter`, and the new-session
+  program picker sorts names naturally.
+- The settings panel lists the signed-in user's installed skills, and the stale settings watch
+  initialization error is fixed.
+- `run_module` now honours `skipDbWrite` without touching the result table.
+
+### Modules
+
+- `AutoAnalyzer` in akiba_modules runs Ghidra automatic analysis and marks the program analyzed.
+  It skips programs already marked unless `ignoreAnalyzedFlag=true`, and `checkOnly=true`
+  reports without writing; it needs no result table.
+- `ReadOnlyProbe` in akiba_modules is a read-only test module for exercising module runs and
+  the plan DSL without modifying a program.
+- `ZeroTrimmer` skips overlay and uninitialized blocks and commits only when bytes were removed.
+
 ## 4.7.0 — 2026-12-14
 
 ### Agent profiles
@@ -185,10 +260,3 @@ date is the day that version was published.
   from a `.kts` plan as well as from the CLI.
 - Binaries can be read by condition instead of by id.
 - The agent graph schema is gone; sessions and messages are the model.
-
-## 4.4.11 — 2026-11-18
-
-- An answer that was cut off is still delivered as an answer instead of being dropped.
-- Tool events outlive the generation that ran them, so a tool result no longer disappears
-  from the transcript when the model starts a new generation.
-- The transcript keeps its order, and the timers for a finished turn stop.

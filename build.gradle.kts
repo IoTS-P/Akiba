@@ -16,5 +16,5 @@ subprojects {
 }
 
 allprojects {
-    version = "4.7.0"
+    version = "4.8.0"
 }
