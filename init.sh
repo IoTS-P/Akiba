@@ -55,7 +55,7 @@ rm -rf "$TMP_EXTRACT"
 echo "[4/4] Building AkibaUtils module..."
 cd "$SCRIPT_DIR"
 chmod +x ./gradlew
-./gradlew akiba_mod_utils:moduleJar-AkibaUtils
+./gradlew akiba_mod_utils:moduleJar-AkibaUtils -PakibaPackSources=true
 
 AMOD_JAR=$(find subprojects/akiba_mod_utils/build/libs -name "amod-AkibaUtils-*.jar" | head -1)
 if [ -z "$AMOD_JAR" ]; then

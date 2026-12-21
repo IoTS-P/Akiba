@@ -61,11 +61,11 @@ RUN if [ -n "$MAVEN_MIRROR" ]; then \
     fi
 
 RUN chmod +x gradlew && \
-    ./gradlew --no-daemon --console=plain :akiba_mod_utils:moduleJar-AkibaUtils
+    ./gradlew --no-daemon --console=plain :akiba_mod_utils:moduleJar-AkibaUtils -PakibaPackSources=true
 
 # The arch identifier is part of the normal import flow now, so it ships with the
 # image instead of being something the operator has to build.
-RUN ./gradlew --no-daemon --console=plain :akiba_modules:moduleJar-AkibaArch
+RUN ./gradlew --no-daemon --console=plain :akiba_modules:moduleJar-AkibaArch -PakibaPackSources=true
 
 # The example modules reference each other's jars by file path, so Gradle needs
 # those files to exist while it configures the tasks. Seed empty placeholders,
@@ -74,7 +74,7 @@ RUN ./gradlew --no-daemon --console=plain :akiba_modules:moduleJar-AkibaArch
 RUN mkdir -p subprojects/akiba_mod_example/build/libs && \
     for n in 1 2 3 4 5; do : > subprojects/akiba_mod_example/build/libs/amod-AkibaExample$n-1.0.jar; done && \
     for n in 1 2 3 4 5; do \
-        ./gradlew --no-daemon --console=plain :akiba_mod_example:moduleJar-AkibaExample$n || exit 1; \
+        ./gradlew --no-daemon --console=plain :akiba_mod_example:moduleJar-AkibaExample$n -PakibaPackSources=true || exit 1; \
     done && \
     test -s subprojects/akiba_mod_example/build/libs/amod-AkibaExample5-1.0.jar && \
     test -s subprojects/akiba_mod_utils/build/libs/amod-AkibaUtils-1.2.jar
@@ -154,6 +154,10 @@ RUN unzip akiba-${VERSION}.zip && \
     rm akiba-${VERSION}.zip && \
     mv akiba-${VERSION} akiba_framework && \
     cd akiba_framework
+
+# Read-only Kotlin sources for agent inspection through a workspace symlink.
+COPY --chown=root:root subprojects/akiba_framework/src/main/kotlin /home/akiba/akiba_framework/sources
+RUN sudo chmod -R a-w /home/akiba/akiba_framework/sources
 
 RUN mkdir /home/akiba/binaries
 COPY --chown=akiba:akiba dockerfile_needed /home/akiba/binaries

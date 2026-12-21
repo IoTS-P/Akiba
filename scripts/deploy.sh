@@ -21,7 +21,7 @@ cd "$root"
 
 echo "==> building"
 ./gradlew :akiba_framework:jar :akiba_mod_utils:moduleJar-AkibaUtils \
-  :akiba_db_daemon:jar --console=plain -q
+  :akiba_db_daemon:jar --console=plain -q -PakibaPackSources=true
 
 framework_jar="$(ls -t subprojects/akiba_framework/build/libs/akiba_framework-*.jar \
   | grep -v sources | head -1)"
@@ -65,6 +65,13 @@ docker cp "$module_jar" "$container:/home/akiba/akiba_framework/modules/$(basena
 
 echo "==> installing $(basename "$daemon_jar")"
 docker cp "$daemon_jar" "$container:/home/akiba/akiba_db_daemon/lib/$(basename "$daemon_jar")"
+echo "==> installing framework sources"
+# A read-only copy for the agent; the workspace exposes it through a symlink.
+sources_dir="/home/akiba/akiba_framework/sources"
+docker exec -u root "$container" sh -c "rm -rf '$sources_dir' && mkdir -p '$sources_dir'"
+docker cp "$root/subprojects/akiba_framework/src/main/kotlin/." "$container:$sources_dir/"
+docker exec -u root "$container" sh -c "chown -R root:root '$sources_dir' && chmod -R a-w '$sources_dir'"
+
 # The daemon reads its schemas from resources/ on disk and re-applies them to every instance
 # database at startup. Copying only the jar left the container running the previous release's
 # schemas, so a new table had to be created by hand after every upgrade.
