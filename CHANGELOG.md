@@ -8,6 +8,70 @@ Entries are written for someone deciding whether to upgrade, so they describe wh
 differently rather than which files were touched. The heading is the release tag, and the
 date is the day that version was published.
 
+## 4.8.1 — 2026-12-21
+
+### Module development
+
+- `compile_module` now builds a module jar in the workspace at `modules/build/` and does not
+  install it into the module library. It accepts a single file (`sourcePath`), inline source
+  (`source`), or a directory (`sourceDir`), compiles every `.kt` file in a directory together,
+  and embeds the sources in the generated jar.
+- `run_module` accepts a workspace-relative `jarPath`; `className` can then be omitted and is
+  read from the jar manifest. Plan scripts can do the same with `ModuleSpec(...).jar(...)`.
+  Compiled module jars also see the installed module jars on their compile classpath.
+- Workspace jars are loaded in a fresh class loader with their declared dependencies, so a
+  rebuilt jar takes effect on the next run without touching the module library.
+- `export_module_sources` copies the sources embedded in installed module jars into a
+  workspace directory for inspection, reporting modules whose jars carry no sources.
+- The `module-dev` skill documents the module contract, examples, workspace-jar workflow and
+  troubleshooting. Module Gradle builds support `-PakibaPackSources=true`, which packages
+  `sources/<ModuleName>/...` into every module jar.
+- The workspace file tree offers **Load into module library** on a jar's context menu; the
+  new `/workspace/load-module` endpoint validates the path and installs that jar for the user.
+- The framework ships a read-only source tree in the container; `link_framework_sources`
+  creates a read-only `framework-src` workspace symlink so agents can read framework APIs
+  directly. Workspace read tools follow the link while writes, moves and deletes are rejected.
+
+### Module dependency analysis
+
+- Every `/modules` listing recomputes the dependency graph from each jar's manifest and
+  `META-INF/module-deps`: it reports direct dependencies, dependents and issues
+  (`missing-dependency` and `dependency-broken` propagated from broken dependencies).
+- The latest analysis is saved in `modules/.module-health.json` and survives restarts.
+  Adding, replacing or deleting a module recomputes the state for every affected module.
+- Modules with dependency issues are shown with a translucent red background in the Modules
+  sidebar. Their context menu offers **Show issue details**, and a resizable split pane below
+  the list shows issues, dependencies and dependents; clicking a related module follows it.
+- Missing dependencies no longer block upload/install; the module is marked with its issue so
+  the UI can explain it. Runtime checks reject such a module before it starts, in `run_module`,
+  agent calls and plan `runAll`, with the concrete missing/transitive dependency list.
+
+### Workspace and plans
+
+- Workspace uploads support directories and batch drops without duplicate entries, show files
+  immediately, report progress in notifications with a Cancel action, and write via an atomic
+  temporary file.
+- A background `run_plan` no longer releases the worker's open project or clears its program;
+  the plan waits for the project lock instead, so concurrent `run_module` calls keep working.
+- `manage_program copy` immediately publishes the project index with the copied program's
+  identity, and the index writer preserves explicit `binaryId` values.
+- Selecting no programs for `importPrograms`/`createPrograms` now explains that no
+  binaries/programs matched instead of reporting a missing `<none matched>` program.
+
+### Fixes and removals
+
+- `ProgramManager` passes the raw loader argument as `-loader-baseAddr`, so a requested base
+  address is actually applied.
+- Dependency failures report the missing module list and parent module; `list_modules` exposes
+  `missingDependencies`, and `compile_module` hints at installed modules when compilation finds
+  unresolved references. Uploaded module jars keep their original filename.
+- Removed the marker-only `DataProducer` and `DataConsumer` annotations and all module/doc
+  references to them.
+- `ARMBaseFinder` and `FuzzwareGateway` no longer reference the removed `processedPath` metadata
+  field, so all `akiba_modules` jars build successfully with embedded sources.
+- `AutoAnalyzer` 1.1 adds the `aggressiveInstructionFinder` option and initializes analyzer
+  options before reading them.
+
 ## 4.8.0 — 2026-12-17
 
 ### Background tools
@@ -236,27 +300,3 @@ date is the day that version was published.
   that are now open source, and links documents by their own repository URL.
 - Documentation rules are written down: cross-repository links are absolute URLs, planning
   notes stay out of the published repository.
-
-## 4.4.12 — 2026-11-18
-
-### Agent
-
-- A tool call has a limit and a person can stop it: the tool runs in a coroutine with a
-  timeout, an interrupt endpoint stops one call, and both refusal and interruption are
-  reported to the model in plain words.
-- A finished answer is an answer: the turn no longer ends before the text is stored, and
-  tool events outlive the generation that ran them.
-- A failure that was ignored is still a failure — tool failures that were swallowed are now
-  visible in the transcript.
-
-### Chat
-
-- The answer appears where it will be saved, and no card survives the end of its turn.
-- A dialog asks before a long-running tool call, showing the command and its expiry.
-
-### Plans and data
-
-- A plan can import a file into a project and read it back, which makes the pipeline usable
-  from a `.kts` plan as well as from the CLI.
-- Binaries can be read by condition instead of by id.
-- The agent graph schema is gone; sessions and messages are the model.
