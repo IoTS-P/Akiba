@@ -62,6 +62,19 @@ docker exec "$container" sh -c '
 
 echo "==> installing $(basename "$module_jar")"
 docker cp "$module_jar" "$container:/home/akiba/akiba_framework/modules/$(basename "$module_jar")"
+# A per-user private copy under modules/<user>/ shadows the public jar for that
+# operator. Leaving an older private copy behind made the deployed fix invisible to
+# the resident worker (AkibaUtils was loaded from modules/admin). Refresh matching
+# private copies too, with the same ownership/mode the module installer uses.
+private_copies="$(docker exec "$container" sh -c \
+  'for f in /home/akiba/akiba_framework/modules/*/$(basename "$0"); do [ -f "$f" ] && echo "$f"; done' \
+  "$(basename "$module_jar")")"
+while IFS= read -r private_jar; do
+  [ -n "$private_jar" ] || continue
+  echo "    refreshing private $private_jar"
+  docker cp "$module_jar" "$container:$private_jar"
+  docker exec -u root "$container" sh -c "chown akiba:akiba '$private_jar' && chmod 600 '$private_jar'"
+done <<< "$private_copies"
 
 echo "==> installing $(basename "$daemon_jar")"
 docker cp "$daemon_jar" "$container:/home/akiba/akiba_db_daemon/lib/$(basename "$daemon_jar")"

@@ -80,6 +80,28 @@ RUN mkdir -p subprojects/akiba_mod_example/build/libs && \
     test -s subprojects/akiba_mod_utils/build/libs/amod-AkibaUtils-1.2.jar
 
 # ---------------------------------------------------------------------------
+# Ghidra API javadoc.  query_ghidra_api reads ~/.akiba/docs/ghidra_api_<ver>;
+# the runtime image used to lack the javadoc archive entirely, so the first
+# tool call tried to download the whole Ghidra release inside the agent turn
+# and every later query waited on the same lock.  Prepare it once here.
+# ---------------------------------------------------------------------------
+FROM ubuntu:26.04 AS ghidradocs
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG APT_MIRROR=
+RUN if [ -n "$APT_MIRROR" ]; then \
+        for f in /etc/apt/sources.list /etc/apt/sources.list.d/ubuntu.sources; do \
+            [ -f "$f" ] && sed -i "s|http://archive.ubuntu.com/ubuntu|${APT_MIRROR}/ubuntu|g" "$f"; \
+        done; \
+    fi && \
+    apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 update --fix-missing && \
+    apt-get -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates curl unzip && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY dockerfile_needed/prepare_ghidra_docs.sh /tmp/prepare_ghidra_docs.sh
+RUN bash /tmp/prepare_ghidra_docs.sh
+
+# ---------------------------------------------------------------------------
 # Runtime image
 # ---------------------------------------------------------------------------
 FROM ubuntu:26.04
@@ -161,6 +183,7 @@ RUN sudo chmod -R a-w /home/akiba/akiba_framework/sources
 
 RUN mkdir /home/akiba/binaries
 COPY --chown=akiba:akiba dockerfile_needed /home/akiba/binaries
+COPY --chown=akiba:akiba --from=ghidradocs /home/akiba/akiba_docs/GhidraAPI_javadoc.zip /home/akiba/akiba_docs/GhidraAPI_javadoc.zip
 RUN chmod +x /home/akiba/binaries/entrypoint.sh && \
     chmod +x /home/akiba/binaries/test_run.sh && \
     chmod +x /home/akiba/binaries/auto_update.sh && \
