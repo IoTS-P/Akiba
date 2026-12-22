@@ -8,6 +8,75 @@ Entries are written for someone deciding whether to upgrade, so they describe wh
 differently rather than which files were touched. The heading is the release tag, and the
 date is the day that version was published.
 
+## 4.8.2 — 2026-12-22
+
+### Multi-instance isolation
+
+- Ghidra projects are stored under `ghidra_projects/<instance>/` and workspaces under
+  `~/.akiba/workspace/<instance>/`; the same project name in two instances no longer shares a
+  project, workspace, resident worker or log file.
+- Project and workspace routes require `X-Akiba-Instance` and resolve paths, project indexes and
+  locks inside that instance. Resident workers, the turn broker and background wake-ups are keyed
+  by `(instance, project)`, so one instance never receives another instance's turn.
+- The project index is reconciled and stale project locks are swept per instance; `project_entries`
+  keeps its absolute `project_dir` as the isolation boundary.
+
+### Workspaces and programs
+
+- A conversation workspace maintains a `program-workspace` link to the current program's shared
+  workspace. Workspace read/write/list/grep tools follow it, while creating, replacing or deleting
+  the link itself is rejected; switching programs repoints it automatically.
+- The worker reopens projects using the configured project root, including projects stored in an
+  instance subdirectory. Deployment now also refreshes matching private
+  `modules/<user>/<module>.jar` copies, so a resident worker no longer loads a stale per-user jar.
+
+### Agent tools
+
+- `web_search` searches the public web through Exa MCP / Parallel MCP with Bing RSS fallback. It
+  strips scripts, styles, comments, HTML tags and entities, removes duplicate lines and keeps
+  result count and total characters bounded (`maxResults`, `maxChars`); provider order is
+  configurable with `AKIBA_WEB_SEARCH_PROVIDER` and optional `EXA_API_KEY` / `PARALLEL_API_KEY`.
+- `query_ghidra_api` now uses the Ghidra 12.2 API documentation installed with the image instead of
+  downloading a release at runtime. Missing documentation fails immediately, multi-keyword search
+  uses a prebuilt class/member index, and the `find`/`grep` pipe deadlock is fixed.
+- `script_library` and `run_script` accept `programPath` to target another program in the same
+  project, including nested folders such as `asus-rt-ax57go/11-dns_ping`. The nested-folder
+  resolution bug is fixed. Tool descriptions and skills now direct agents to use existing library
+  scripts before writing custom scripts or compiling modules.
+- Background tasks can be expanded while running to read live output, and stopped with **Stop**.
+  Cancelled tasks report `cancelled`, retain their partial output, do not trigger completion wakes,
+  and stale running tasks are settled if the worker no longer answers.
+- Native tool-call arguments tolerate wrapper objects (`{"arguments": {...}}`), JSON-encoded
+  strings and extra trailing braces; prompts tell models not to wrap arguments again. This removes
+  the common `run_plan` / `run_script` argument failures.
+- Stopping a turn while the model is thinking or streaming now propagates coroutine cancellation
+  immediately instead of entering the LLM error/compaction/retry path, so sending a new message
+  ends the old turn promptly.
+
+### Agent context and streaming
+
+- `## Relevant Memories` is no longer injected into the system prompt; memory remains stored and
+  available through `query_memories`, but the prompt prefix stays stable between tool calls.
+- Historical tool results are compacted by assistant batch: every result from the latest assistant
+  reply (up to five batched calls) stays complete, while only older batches are shortened. This
+  avoids both a sliding single-result window and premature truncation of parallel calls.
+- Streaming commits render from the complete assistant text instead of the typewriter prefix, and
+  committed segments/tool cards retire when their stored rows arrive. Finished live tool cards no
+  longer accumulate for the whole turn.
+- In the Agent UI, the running background-task list supports live output and **Stop**, finished
+  tasks show `cancelled`, and the turn resets stream state when a late tool starts.
+- Files import falls back to raw data (`DATA:LE:64:default`) when asked and explains when no load
+  spec is found; the record editor keys cells by row identity; the project-tree context menu stays
+  inside the viewport; module uploads show progress, ask before overwriting an existing module,
+  and summarize batch results.
+
+### Modules and database
+
+- `ARMBaseFinder` 1.4 is updated with the shared base-matching helpers and IVT/matcher fixes.
+- The database daemon stores malformed tool-call JSON as
+  `{"invalidJson": true, "raw": ...}` instead of rejecting the whole statement, so one bad model
+  argument no longer turns into a 500 that aborts the turn.
+
 ## 4.8.1 — 2026-12-21
 
 ### Module development
@@ -264,39 +333,4 @@ date is the day that version was published.
 - A shell tab no longer renders blank when the tab bookkeeping ran before the state it
   reads existed.
 
-## 4.5.0 — 2026-11-19
 
-### Workspace
-
-- A conversation owns its directory; a program lends it a read-only copy of its binary
-  through a single allowed symlink, and the guard checks the nearest existing parent when
-  a path does not exist yet.
-- A program's files live under its path in the project rather than under a database id, so
-  a rename or a move carries them along, and deleting a program deletes its files.
-- Conversations and programs can list, open, save, upload and delete files over HTTP.
-- A workspace file can be created as a folder, not as a marker file.
-- Skills are directories the same handlers can read, and the skills panel points at the
-  directory a skill actually lives in.
-
-### Projects
-
-- A program's workspace follows it when it is deleted, moved or copied.
-- A second concurrent run of the same module is refused instead of interleaved.
-
-### Agent
-
-- The agent learned to bring a file into a project and read it back from a plan
-  (`binaries()`, `importBinary()`, `importBinaries()`).
-- A stuck tool no longer holds the turn, and a long-running call asks for confirmation with
-  a request that says what it is asking for.
-- Agent routes are split one file per domain, with request shapes and helpers in their own
-  files.
-
-### Deployment and docs
-
-- The Ghidra API javadoc ships with the deployment and is read from disk instead of being
-  fetched on first use.
-- The README states the toolchain that is actually used, points at the module repositories
-  that are now open source, and links documents by their own repository URL.
-- Documentation rules are written down: cross-repository links are absolute URLs, planning
-  notes stay out of the published repository.
