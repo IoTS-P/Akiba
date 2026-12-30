@@ -8,6 +8,88 @@ Entries are written for someone deciding whether to upgrade, so they describe wh
 differently rather than which files were touched. The heading is the release tag, and the
 date is the day that version was published.
 
+## 4.9.0 — 2026-12-30
+
+### Agent context and reliability
+
+- A normal stop that only announced a tool action without calling a tool now gets a reminder
+  and continues, up to two nudges per turn; the counter resets after a real tool call.
+- Tool-call parsing accepts `<tool_call>`, `<tool call>`, `<function_call>` and `<tool_calls>`
+  wrappers, flat `name`/`arguments` objects inside tags, and recovers calls from a complete
+  `arguments` object when the surrounding JSON was truncated. The UI strips this markup from
+  stored and streamed messages and hides assistant rows that contain no text.
+- Context compaction starts at 50% of the window instead of 75%; profiles can set
+  `compactThreshold` from 10% to 95% in Agent settings, and manual-agent runs apply the
+  profile's `maxIterations` and compaction threshold.
+- The composer understands `$compress` (chat sessions only): it manually compacts an idle
+  conversation through `POST /agent/sessions/{id}/compact`; non-chat or busy sessions report
+  the refusal instead of sending it as chat text.
+- Provider prompt-cache usage (OpenAI, Anthropic, Gemini) is recorded as
+  `agent_messages.cached_input_token_count`, returned as `lastCachedInputTokens`, and shown as
+  `Cache hit: xx.x%` with a non-linear color scale.
+- `run_shell` has been removed; `run_script` with `ProcessBuilder` remains for custom process
+  execution, and prompts and guides no longer offer a shell tool.
+
+### Timeouts and background work
+
+- A resident worker turn that exceeds 10 minutes is cancelled and its worker (and child plan
+  processes) is stopped; `run_plan` gets a 6-second cancellation grace period so the Ghidra
+  project handle is released before the next tool runs.
+- A background `run_plan` releases the conversation's project handle before launch, allowing
+  other plans on the same project; program tools remain unavailable until the plan ends and
+  the next turn reopens it. `reimportMany` waits up to 300 seconds for a busy project lock and
+  reports progress and failures per program.
+
+### Workspaces and sharing
+
+- Workspace sharing: the Workspace panel header shows `Shared with N`, and the section below the
+  tree adds a target conversation, switches R/RW and removes sharing. A source conversation's
+  workspace is exposed to each target as the symlink `shared/<source-session-id>`; target agents
+  can list and read it, while R shares reject writes, deletes, moves and uploads with 403 and
+  R/W shares permit them. `shared/` and its direct links are managed by the panel, and shared
+  read-only files open read-only in the editor.
+- Sharing routes are `GET`/`POST /agent/sessions/{id}/workspace/shares` and
+  `PUT`/`DELETE /agent/sessions/{id}/workspace/shares/{targetId}`; the instance records the
+  source/target pairs and modes in `.workspace-shares.json` beside its workspaces.
+- Workspace module builds accept a complete module directory (`src/` plus `resources/`) and
+  write resources to the jar root; `compile_module` returns `resourceFiles`. Build, load, run,
+  `callModule` and plan `ModuleSpec` resolution prefer `<workspace>/modules/build/*.jar` and fall
+  back to the installed module library. The `module-dev` skill documents the layout and order.
+- `delete_workspace_file` accepts a `paths` batch; deleting more than 10 files or entries
+  requires explicit user confirmation and validates the whole request before changing anything.
+
+### Imports, projects and plans
+
+- File batch imports are serialized through one import JVM; uploads with the same name get
+  separate temporary directories, the frontend sends large drops in roughly 90 MB multipart
+  batches, and temporary upload directories are removed when the import finishes.
+- Plan DSL adds `reimportPrograms(...)`: one project open for the batch, preserved program ids
+  and workspaces, optional per-program `baseAddressFor`, and `syncMetadata` to update detected
+  arch/format/compiler or skip the database write. `manage_program reimport` and the project
+  re-import API also accept `syncMetadata`.
+- Plan guidance tells agents to edit a failed saved plan with `write_workspace_file` and rerun
+  by `path`; JVM current-directory behavior and `programWorkspaceRoot` /
+  `AKIBA_PLAN_WORKSPACE_ROOT` are documented in prompts and skills.
+
+### Modules and documentation
+
+- `FunctionFinder` 1.10 is an architecture-agnostic implementation (including RISC-V/AArch64
+  call decoding and gap cleanup); `ArmBaseLocator` 3.1, `MCUFirmwareBaseLocator` 1.7 and
+  `VendorMcuIdentifier` 1.4 are new read-only locator modules with bilingual usage docs;
+  `ARMBaseFinder` and `StringBaseFinder` remain as legacy modules.
+- The bundled `akiba-environment` skill documents workspace/binary-store layout, catalog
+  tables, plan handles and framework sources; `module-dev` and `plan-dsl` skills are updated
+  for workspace-first modules, resource packaging, plan editing and workspace cwd rules.
+- Framework and `akiba_mod_utils` Dokka builds are updated to 2.3.1 and generate HTML plus a
+  custom `api.json` page index through the framework's build-time renderer; the JSON is not
+  yet served or exposed through an agent query tool.
+
+### Deployment
+
+- `docker-compose.yml` and the Dockerfile `ARG VERSION` now default to `4.9.0` instead of
+  `4.3.0` / `4.4.1`, so a plain `docker build` or `docker compose up` matches the release
+  assets; `scripts/deploy.sh` still writes `current_version` from `build.gradle.kts`.
+
 ## 4.8.2 — 2026-12-22
 
 ### Multi-instance isolation
@@ -277,60 +359,3 @@ date is the day that version was published.
   existed; hashed assets are still cached for good.
 - The database daemon's schema files are installed with its jar, so a new table or column is no
   longer missing from a container that was deployed over rather than rebuilt.
-
-## 4.6.0 — 2026-12-08
-
-### Programs
-
-- A program can be re-imported as another architecture, format or compiler: the file is
-  rebuilt from the binary it came from, and its id and workspace survive.
-- The Projects sidebar shows the program above its workspace, with format, arch and
-  compiler dropdowns; changing one and pressing Re-import rebuilds only when asked.
-- The `binaries` row records what the loader actually chose, and the next import of that
-  file follows it instead of detecting again; a setting the loader cannot honour falls
-  back to detection rather than refusing the file.
-- A program whose binary row was deleted is rebound to the row that still carries the same
-  checksum before it is rebuilt.
-- Deleting a binary a program came from is allowed again; the program keeps its own copy.
-
-### Languages
-
-- `GET /languages` lists every language Ghidra can open with the compiler specs each one
-  accepts; `/languages/formats` and `/languages/processors` accompany it.
-- Two requests that both open one project no longer race for its lock: a process that
-  already holds a project lends its handle instead of opening a second one.
-
-### Agent
-
-- `manage_program` covers the project lifecycle: list, status, languages, open, copy,
-  move, rename, delete, re-import and import, from one tool.
-- Delete, re-import and switching the conversation's program ask the user first, through
-  the same confirmation queue the shell tool uses.
-- Re-importing the program the conversation is analysing releases this turn's handle,
-  rebuilds it and says so, rather than refusing or silently analysing the old one.
-- A tool result no longer claims success it did not achieve: an unused parameter is
-  reported, a failed rename is reported, and deleting something that was not there says so.
-
-### Files
-
-- Files can be dragged in from the desktop again, onto the page or its sidebar.
-- A file can be deleted from the page's own list, and both lists refresh together.
-- The sidebar keeps a short notice bar of the work it started: imports, moves and
-  deletions, with their outcome, wherever the user has navigated since.
-
-### Sidebar and tabs
-
-- The activity bar chooses the sidebar and the tabs choose the editor, so the two move
-  independently; visiting an activity opens its tab once and only switches the sidebar
-  afterwards.
-- Tabs can be closed, and a new file or folder is named in place instead of in a dialog.
-- A drop hint clears when the drag ends anywhere, not only on the zone that showed it.
-
-### Fixed
-
-- One drag imports into one project, not into every project the pointer crossed.
-- The project root answers to `/` as well as to nothing.
-- A shell tab no longer renders blank when the tab bookkeeping ran before the state it
-  reads existed.
-
-

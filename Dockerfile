@@ -1,8 +1,8 @@
 # syntax=docker/dockerfile:1
-# docker build -t akiba_allinone:4.4.0 .
+# docker build -t akiba_allinone:4.9.0 .
 #
 # On a slow route to the default mirrors, point the build at a closer one:
-#   docker build -t akiba_allinone:4.4.0 \
+#   docker build -t akiba_allinone:4.9.0 \
 #     --build-arg APT_MIRROR=http://mirrors.tuna.tsinghua.edu.cn \
 #     --build-arg NPM_REGISTRY=https://registry.npmmirror.com \
 #     --build-arg GRADLE_DIST_URL=https://mirrors.cloud.tencent.com/gradle/gradle-9.9.0-bin.zip \
@@ -105,7 +105,7 @@ RUN bash /tmp/prepare_ghidra_docs.sh
 # Runtime image
 # ---------------------------------------------------------------------------
 FROM ubuntu:26.04
-ARG VERSION=4.4.1
+ARG VERSION=4.9.0
 # Optional: a closer Ubuntu mirror for slow routes to archive.ubuntu.com.
 ARG APT_MIRROR=
 RUN if [ -n "$APT_MIRROR" ]; then \
