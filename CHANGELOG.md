@@ -8,6 +8,30 @@ Entries are written for someone deciding whether to upgrade, so they describe wh
 differently rather than which files were touched. The heading is the release tag, and the
 date is the day that version was published.
 
+## 4.9.1 — 2026-12-31
+
+### Imports
+
+- CLI plan imports of archive/container files (ZIP, gzip, 7z, rar, tar) no longer fail with
+  `importBinary failed: null` when no Ghidra project is open; they register with
+  DATA/Raw Binary metadata and can be materialized later.
+
+### Scripts
+
+- The Scripts sidebar and page accept dragged `.kts` files and add them to the script
+  library; non-`.kts` files and validation errors are reported by file name.
+
+### Auto-update
+
+- Update checks no longer depend on the rate-limited GitHub API: the latest tag and release
+  assets come from the public release page, with an Atom fallback, avoiding 403 responses
+  behind shared IPs.
+- Asset downloads retry with HTTP/1.1, IPv4 and TLS 1.2, then fall back to wget and Python
+  urllib; a failed or partial download clears staging and reports an error instead of
+  claiming artifacts were staged.
+- When `~/.akiba/current_version` is absent, the installed framework jar supplies the
+  current version.
+
 ## 4.9.0 — 2026-12-30
 
 ### Agent context and reliability
@@ -297,65 +321,3 @@ date is the day that version was published.
 - `ReadOnlyProbe` in akiba_modules is a read-only test module for exercising module runs and
   the plan DSL without modifying a program.
 - `ZeroTrimmer` skips overlay and uninitialized blocks and commits only when bytes were removed.
-
-## 4.7.0 — 2026-12-14
-
-### Agent profiles
-
-- A conversation can run on a profile: a saved set of limits the agent works under. Profiles decide
-  which tools, skills and scripts a conversation has; a limit is applied where the tools are
-  registered, so a tool a profile does not allow is not offered to the model at all.
-- Profiles are created, duplicated, exported and imported from the settings panel. Importing a name
-  that already exists returns a suggested name instead of overwriting what is there.
-- The built-in default cannot be edited. Changing anything while looking at it saves a copy and
-  hands this conversation to the copy, which is what pressing New or Duplicate does directly.
-- A profile can set the iteration budget. The default rose from ten to fifty: ten stopped the agent
-  in the middle of reading a binary, just as the work was becoming useful.
-- Sections can be saved as presets and applied to another profile: the prompt, the loop together
-  with its hook script, and the tool/skill/script selection. Assembling a profile from parts that
-  already work no longer means rebuilding them by hand.
-
-### Prompts and hooks
-
-- The system prompt and the agent rules are editable. The rules are shown as one card per
-  `<tag>` block; cards can be added, renamed and removed, and the tags themselves are written when
-  saving, so the text box holds only a block's content.
-- Blocks the runtime depends on — the protocol, the capability boundary, the tool-use policy, the
-  truncation rule, error handling — are marked *mostly fixed*, and saving a change to one asks
-  again. Any card can be restored to its built-in text, individually or all at once.
-- The protocol block is now the first block of the default rules rather than a separate section
-  nobody edited; a profile whose own text drops it gets it back.
-- A profile can carry a hook script (`Hooks.kts`), compiled and dispatched at ten points of a turn.
-  Each call gets two seconds; a hook that throws is logged and treated as having no opinion, so a
-  hook can never fail a turn on its own.
-- The script is compiled before it is saved and the compiler's complaints are shown with line
-  numbers, instead of being stored to fail quietly on the next turn.
-- `register_skill` and `register_script` let the agent save its own skills and scripts; both ask
-  first, and take a batch.
-
-### Scripts
-
-- A profile can allow specific library scripts, and by default only the shipped library is open.
-  Scripts an agent wrote in a workspace are scratch work for that conversation; they stay runnable
-  as files through `run_script`, and a profile that wants them in the library lists them by name.
-- The Scripts section shows which entries are official and which came from a workspace, and has an
-  `Official only` shortcut back to the shipped set.
-
-### Conversation
-
-- Tool confirmations and choices appear inside the conversation that needs them, one frame per
-  conversation, so several conversations can wait for an answer at once. Answering is immediate
-  rather than waiting for the next poll.
-- The turn's state is a single line: working, finished with how long it took, or the error. The
-  stale "no program selected" notice is gone.
-- The model's reasoning is streamed and stored with the message, collapsed under the answer.
-- Selecting a conversation clears the previous one at once and shows that it is loading, instead of
-  leaving the old messages on screen until the fetch returns.
-
-### Deployment
-
-- `index.html` is served without caching. It used to be cacheable when the app was opened at `/`,
-  which made a deploy invisible until a hard refresh and left the browser on chunks that no longer
-  existed; hashed assets are still cached for good.
-- The database daemon's schema files are installed with its jar, so a new table or column is no
-  longer missing from a container that was deployed over rather than rebuilt.
