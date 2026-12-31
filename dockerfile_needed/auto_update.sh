@@ -19,7 +19,7 @@ set -euo pipefail
 
 # ---- Configuration ----
 GITHUB_REPO="IoTS-P/Akiba"
-GITHUB_API="https://api.github.com/repos/${GITHUB_REPO}/releases/latest"
+GITHUB_WEB="https://github.com/${GITHUB_REPO}"
 UPDATE_DIR="/home/akiba/.akiba/updates"
 STAGING_DIR="$UPDATE_DIR/staging"
 STATUS_FILE="$UPDATE_DIR/status.json"
@@ -52,7 +52,21 @@ log()  { printf '[auto-update] %s\n' "$*"; }
 err()  { printf '[auto-update] ERROR: %s\n' "$*" >&2; }
 
 get_current_version() {
-    cat "$VERSION_FILE" 2>/dev/null | tr -d '[:space:]' || echo "unknown"
+    if [ -s "$VERSION_FILE" ]; then
+        tr -d '[:space:]' < "$VERSION_FILE"
+        return
+    fi
+    # A volume mounted over ~/.akiba may not contain the image's version marker yet.
+    # The installed framework jar still names the version it was built as.
+    local jar=""
+    jar=$(ls -1 /home/akiba/akiba_framework/lib/akiba_framework-*.jar 2>/dev/null | head -1 || true)
+    if [ -n "$jar" ]; then
+        local base
+        base=$(basename "$jar" .jar)
+        printf '%s' "${base#akiba_framework-}"
+        return
+    fi
+    echo "unknown"
 }
 
 # Write the status JSON file consumed by the backend API.
@@ -83,6 +97,126 @@ print('newer' if a < b else 'older' if a > b else 'equal')
 " "$1" "$2" 2>/dev/null || echo "unknown"
 }
 
+# Resolve the latest release tag and its assets from the public release pages.
+#
+# api.github.com allows only 60 unauthenticated requests per hour per shared IP; containers
+# behind a NAT/proxy routinely get HTTP 403 before they ever see this script's work. The
+# release page redirect (/releases/latest -> /releases/tag/<tag>) and the expanded asset
+# fragment are normal github.com HTML and are not subject to that API quota.
+fetch_latest_version() {
+    local effective=""
+    effective=$(curl -fsSL --max-time 30 -o /dev/null -w '%{url_effective}' \
+        "${GITHUB_WEB}/releases/latest" 2>/dev/null) || effective=""
+    if [[ "$effective" =~ /releases/tag/([^/?#]+)$ ]]; then
+        printf '%s\n' "${BASH_REMATCH[1]}"
+        return 0
+    fi
+
+    # The Atom feed is the fallback when the HTML redirect is unavailable.
+    local atom=""
+    atom=$(curl -fsS --max-time 30 "${GITHUB_WEB}/releases.atom" 2>/dev/null) || return 1
+    printf '%s' "$atom" | python3 -c '
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.fromstring(sys.stdin.read())
+ns = {"a": "http://www.w3.org/2005/Atom"}
+entry = root.find("a:entry", ns)
+if entry is not None:
+    for link in entry.findall("a:link", ns):
+        href = link.get("href", "")
+        marker = "/releases/tag/"
+        if marker in href:
+            print(href.rsplit(marker, 1)[-1])
+            break
+' 2>/dev/null || return 1
+}
+
+fetch_release_assets() {
+    local tag="$1"
+    local html=""
+    html=$(curl -fsS --max-time 30 "${GITHUB_WEB}/releases/expanded_assets/${tag}" 2>/dev/null) || return 1
+    printf '%s' "$html" | python3 -c '
+import html
+import re
+import sys
+
+text = sys.stdin.read()
+seen = set()
+for match in re.finditer(r"href=\"([^\"]*/releases/download/[^\"]+)\"", text):
+    path = html.unescape(match.group(1))
+    if path in seen:
+        continue
+    seen.add(path)
+    name = path.rsplit("/", 1)[-1]
+    url = "https://github.com" + path if path.startswith("/") else path
+    print(name + "|" + url)
+' 2>/dev/null
+}
+
+# Download a release asset robustly.
+#
+# GitHub redirects release downloads from github.com to release-assets.githubusercontent.com,
+# a separate CDN. Some NATs/proxies that allow github.com still reset TLS connections to that
+# host (curl 35, "unexpected eof while reading"). Try HTTP/1.1, IPv4/TLS 1.2 variants, then
+# wget and python's urllib, which use different TLS stacks/paths; all stages write only to a
+# temporary file and publish the destination after a non-empty download.
+download_asset() {
+    local url="$1" dest="$2"
+    local tmp="${dest}.tmp"
+    local attempt extra
+    rm -f "$tmp"
+
+    for attempt in 1 2 3; do
+        extra=()
+        if [ "$attempt" -eq 2 ]; then extra+=(--ipv4); fi
+        if [ "$attempt" -eq 3 ]; then extra+=(--ipv4 --tlsv1.2); fi
+        if curl -fsSL --http1.1 --connect-timeout 20 --max-time "$DOWNLOAD_TIMEOUT" \
+            "${extra[@]}" "$url" -o "$tmp" 2>/dev/null; then
+            if [ -s "$tmp" ]; then
+                mv -f "$tmp" "$dest"
+                return 0
+            fi
+        fi
+        rm -f "$tmp"
+        if [ "$attempt" -lt 3 ]; then sleep $((attempt * 2)); fi
+    done
+
+    if command -v wget >/dev/null 2>&1; then
+        if wget -q --timeout=30 --tries=2 -O "$tmp" "$url" 2>/dev/null; then
+            if [ -s "$tmp" ]; then
+                mv -f "$tmp" "$dest"
+                return 0
+            fi
+        fi
+        rm -f "$tmp"
+    fi
+
+    if command -v python3 >/dev/null 2>&1; then
+        if python3 - "$url" "$tmp" <<'PY'
+import shutil
+import sys
+import urllib.request
+
+url, out = sys.argv[1], sys.argv[2]
+try:
+    with urllib.request.urlopen(url, timeout=30) as response, open(out, "wb") as dest:
+        shutil.copyfileobj(response, dest)
+except Exception as exc:
+    print(f"python download failed: {exc}", file=sys.stderr)
+    sys.exit(1)
+PY
+        then
+            if [ -s "$tmp" ]; then
+                mv -f "$tmp" "$dest"
+                return 0
+            fi
+        fi
+        rm -f "$tmp"
+    fi
+    return 1
+}
+
 # ---- Core: check GitHub and download ----
 
 do_check() {
@@ -97,34 +231,12 @@ do_check() {
 
     log "Checking for updates (current: $current_version)..."
 
-    # Query GitHub releases API
-    local release_json
-    release_json=$(curl -fsS --max-time 30 \
-        -H "Accept: application/vnd.github+json" \
-        -H "X-GitHub-Api-Version: 2022-11-28" \
-        "$GITHUB_API" 2>/dev/null) || {
-        err "Failed to query GitHub API"
-        write_status "$now" "$current_version" "" false "[]" '"Failed to query GitHub API"'
-        return 1
-    }
-
-    # Parse tag_name and assets with python3 (available in the container)
-    local parsed
-    parsed=$(echo "$release_json" | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-tag = data.get('tag_name', '')
-print(tag)
-for a in data.get('assets', []):
-    print(a['name'] + '|' + a['browser_download_url'])
-" 2>/dev/null) || {
-        err "Failed to parse release JSON"
-        write_status "$now" "$current_version" "" false "[]" '"Failed to parse release info"'
-        return 1
-    }
-
     local latest_version
-    latest_version=$(echo "$parsed" | head -1)
+    if ! latest_version=$(fetch_latest_version); then
+        err "Failed to resolve latest release"
+        write_status "$now" "$current_version" "" false "[]" '"Failed to resolve latest release"'
+        return 1
+    fi
 
     if [ -z "$latest_version" ]; then
         err "No release tag found"
@@ -148,28 +260,50 @@ for a in data.get('assets', []):
     # Use a temp file to avoid the pipe subshell issue with arrays.
     local assets_tmp
     assets_tmp=$(mktemp)
-    echo "$parsed" | tail -n +2 > "$assets_tmp"
+    if ! fetch_release_assets "$latest_version" > "$assets_tmp"; then
+        rm -f "$assets_tmp"
+        err "Failed to read release assets for $latest_version"
+        write_status "$now" "$current_version" "$latest_version" true "[]" '"Failed to read release assets"'
+        return 1
+    fi
+    if [ ! -s "$assets_tmp" ]; then
+        rm -f "$assets_tmp"
+        err "No release assets found for $latest_version"
+        write_status "$now" "$current_version" "$latest_version" true "[]" '"No release assets found"'
+        return 1
+    fi
 
-    local downloaded=0
+    local matched=0 downloaded=0 failed=0
     while IFS='|' read -r name url; do
         [ -z "$name" ] && continue
         for pattern in "${ASSET_PATTERNS[@]}"; do
             if echo "$name" | grep -qE "^${pattern}$"; then
+                matched=$((matched + 1))
                 log "  Downloading $name..."
-                # Download to a temp file first, then move on success
-                local tmp_dl="$STAGING_DIR/.${name}.tmp"
-                if curl -fsSL --max-time "$DOWNLOAD_TIMEOUT" "$url" -o "$tmp_dl"; then
-                    mv "$tmp_dl" "$STAGING_DIR/$name"
+                if download_asset "$url" "$STAGING_DIR/$name"; then
                     downloaded=$((downloaded + 1))
                 else
+                    failed=$((failed + 1))
                     err "  Failed to download $name"
-                    rm -f "$tmp_dl"
                 fi
                 break
             fi
         done
     done < "$assets_tmp"
     rm -f "$assets_tmp"
+
+    if [ "$matched" -eq 0 ]; then
+        err "No matching release assets found for $latest_version"
+        write_status "$now" "$current_version" "$latest_version" true "[]" '"No matching release assets found"'
+        return 1
+    fi
+    if [ "$failed" -gt 0 ] || [ "$downloaded" -eq 0 ]; then
+        # Do not leave a partial set for the entrypoint to apply on the next restart.
+        rm -f "$STAGING_DIR"/*
+        err "Failed to download all release artifacts ($downloaded/$matched succeeded)"
+        write_status "$now" "$current_version" "$latest_version" true "[]" '"Failed to download release artifacts"'
+        return 1
+    fi
 
     # Build staged artifacts JSON from what's actually in the staging dir
     local staged_json
